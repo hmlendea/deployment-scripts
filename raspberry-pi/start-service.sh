@@ -14,6 +14,75 @@ function throw-exception {
     exit -1
 }
 
+function is_version_newer {
+    local -r CANDIDATE_VERSION="${1}"
+    local -r REFERENCE_VERSION="${2}"
+
+    awk \
+        -v "candidate_version=${CANDIDATE_VERSION}" \
+        -v "reference_version=${REFERENCE_VERSION}" '
+        function compare_identifiers(left, right,    count, left_count, right_count, left_part, right_part, index_, left_numeric, right_numeric) {
+            left_count = split(left, left_part, ".")
+            right_count = split(right, right_part, ".")
+            count = left_count < right_count ? left_count : right_count
+
+            for (index_ = 1; index_ <= count; index_++) {
+                left_numeric = left_part[index_] ~ /^[0-9]+$/
+                right_numeric = right_part[index_] ~ /^[0-9]+$/
+
+                if (left_numeric && right_numeric) {
+                    if (left_part[index_] + 0 != right_part[index_] + 0)
+                        return left_part[index_] + 0 > right_part[index_] + 0 ? 1 : -1
+                } else if (left_numeric) {
+                    return -1
+                } else if (right_numeric) {
+                    return 1
+                } else if (left_part[index_] != right_part[index_]) {
+                    return left_part[index_] > right_part[index_] ? 1 : -1
+                }
+            }
+
+            return left_count == right_count ? 0 : (left_count > right_count ? 1 : -1)
+        }
+
+        function compare_prereleases(left, right) {
+            if (left == "" && right == "") return 0
+            if (left == "") return 1
+            if (right == "") return -1
+
+            return compare_identifiers(left, right)
+        }
+
+        function compare_versions(left, right,    result, index_, left_prerelease, right_prerelease) {
+            sub(/\+.*$/, "", left)
+            sub(/\+.*$/, "", right)
+
+            left_prerelease = ""
+            right_prerelease = ""
+
+            if ((index_ = index(left, "-")) > 0) {
+                left_prerelease = substr(left, index_ + 1)
+                left = substr(left, 1, index_ - 1)
+            }
+
+            if ((index_ = index(right, "-")) > 0) {
+                right_prerelease = substr(right, index_ + 1)
+                right = substr(right, 1, index_ - 1)
+            }
+
+            result = compare_identifiers(left, right)
+
+            if (result != 0) return result
+
+            return compare_prereleases(left_prerelease, right_prerelease)
+        }
+
+        BEGIN {
+            exit (compare_versions(candidate_version, reference_version) > 0 ? 0 : 1)
+        }
+    '
+}
+
 function get-config-value {
     CONFIG_KEY="${1}"
     CONFIG_VALUE=$(grep "^${CONFIG_KEY}" "${DEPLOYMENT_CONFIGURATION_FILE_PATH}" | awk -F= '{print $2}')
@@ -151,7 +220,7 @@ if [ "${NEEDS_UPDATE}" -eq "0" ]; then
     CURRENT_VERSION=$(cat "${SERVICE_VERSION_FILE_LOCATION}")
     echo "  > Current version: ${CURRENT_VERSION}"
 
-    if [[ "${LATEST_VERSION}" > "${CURRENT_VERSION}" ]]; then
+    if is_version_newer "${LATEST_VERSION}" "${CURRENT_VERSION}"; then
         echo "  > Update required!"
         NEEDS_UPDATE=1
     fi
