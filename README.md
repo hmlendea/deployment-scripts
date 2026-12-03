@@ -117,10 +117,11 @@ Each `appsettings.csv` row uses the format `application,mode,key,value`. The sup
 | Mode | Key format | Description |
 |------|------------|-------------|
 | `by-key` | JSON property name | Replaces values for matching property names. |
-| `by-path` | Dot-separated JSON path, such as `settings.maxRetries` | Replaces the value at the nested path, creating missing objects when necessary. |
+| `by-path` | Dot-separated JSON path, such as `settings.maxRetries` | Replaces a string value at the nested path. Numeric path segments address array elements, such as `settings.allowedScopes.0`. |
+| `by-path-json` | Dot-separated JSON path, such as `settings.allowedScopes` | Replaces a value with parsed JSON, including arrays, objects, booleans, and numbers. |
 | `by-val` | JSON value | Replaces matching values. |
 
-For example, `ALL,by-path,settings.maxRetries,123` sets `settings.maxRetries` to the string value `123`.
+For example, `ALL,by-path,settings.maxRetries,123` sets `settings.maxRetries` to the string value `123`, while `ALL,by-path-json,settings.allowedScopes,["memories","openid"]` sets an array.
 
 ### Settings
 

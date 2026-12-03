@@ -435,11 +435,20 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
             while IFS= read -r APPSETTINGS_FILE; do
                 if [[ "${APPSETTING_MOD}" == "by-key" ]]; then
                     sed 's|\"'"${APPSETTING_KEY}"'\": *\"*[^\"]*\"*|\"'"${APPSETTING_KEY}"'\": \"'"${APPSETTING_VAL}"'\",|g' -i "${APPSETTINGS_FILE}"
-                elif [[ "${APPSETTING_MOD}" == "by-path" ]]; then
+                elif [[ "${APPSETTING_MOD}" == "by-path" || "${APPSETTING_MOD}" == "by-path-json" ]]; then
                     APPSETTINGS_FILE_TEMPORARY="${APPSETTINGS_FILE}.tmp"
-                    if ! jq --arg APPSETTING_KEY "${APPSETTING_KEY}" \
+                    APPSETTING_PATH_FILTER='$APPSETTING_KEY | split(".") | map(if test("^[0-9]+$") then tonumber else . end)'
+                    APPSETTING_JQ_FILTER="setpath(${APPSETTING_PATH_FILTER}; \$APPSETTING_VAL)"
+                    if [[ "${APPSETTING_MOD}" == "by-path-json" ]]; then
+                        if ! jq --arg APPSETTING_KEY "${APPSETTING_KEY}" \
+                            --argjson APPSETTING_VAL "${APPSETTING_VAL}" \
+                            "${APPSETTING_JQ_FILTER}" \
+                            "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
+                            throw-exception "Failed to update ${APPSETTINGS_FILE}"
+                        fi
+                    elif ! jq --arg APPSETTING_KEY "${APPSETTING_KEY}" \
                         --arg APPSETTING_VAL "${APPSETTING_VAL}" \
-                        'setpath($APPSETTING_KEY | split("."); $APPSETTING_VAL)' \
+                        "${APPSETTING_JQ_FILTER}" \
                         "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
                         throw-exception "Failed to update ${APPSETTINGS_FILE}"
                     fi
