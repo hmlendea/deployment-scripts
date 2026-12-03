@@ -31,7 +31,7 @@ Deployment-oriented shell scripts for Linux environments. The repository include
 ## ✨ Capabilities
 
 - Package self-contained .NET release artefacts for Linux, macOS, and Windows from a local solution or project directory.
-- Retrieve the latest GitHub release for a service, unpack the appropriate asset for the host architecture, and launch it locally.
+- Retrieve the latest GitHub release for a service, validate that the downloaded package is complete and usable, and only then replace the installed version as a single atomic swap.
 - Generate and register `systemd` unit files for deployed services on Raspberry Pi or other Linux hosts.
 - Apply post-deployment `appsettings*.json` substitutions for .NET and ASP.NET Core applications.
 - Validate the syntax of every shell script through GitHub Actions.
@@ -73,7 +73,7 @@ sudo bash ./install-service.sh web-service 8080
 
 | Command | Description |
 |---------|-------------|
-| `bash ./raspberry-pi/start-service.sh <repository-or-owner/repository> [port] [args...]` | Downloads the latest compatible GitHub release asset, prepares the service directory, optionally patches `appsettings*.json`, and launches the application. |
+| `bash ./raspberry-pi/start-service.sh <repository-or-owner/repository> [port] [args...]` | Downloads the latest compatible GitHub release asset into a staging directory, validates it, atomically installs it over the current version, optionally patches `appsettings*.json`, and launches the application. |
 | `sudo bash ./raspberry-pi/install-service.sh <service-name> [args...]` | Creates or refreshes a `systemd` unit that executes `start-service.sh` for the named service. |
 | `bash ./release/dotnet/<dotnet-version>.sh <version>` | Publishes a self-contained .NET release for the runtime identifiers encoded in the selected script. |
 

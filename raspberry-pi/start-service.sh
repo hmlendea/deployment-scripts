@@ -1,4 +1,5 @@
 #!/bin/bash
+
 SOURCE="${BASH_SOURCE[0]}"
 while [ -h "$SOURCE" ]; do
   SCRIPT_DIRECTORY_PATH="$( cd -P "$( dirname "$SOURCE" )" >/dev/null 2>&1 && pwd )"
@@ -134,6 +135,7 @@ DEPLOYMENT_ROOT_DIRECTORY=$(get-config-value "DeploymentRootDirectory")
 DEPLOYMENT_APPSETTINGS_FILE_PATH="${DEPLOYMENT_ROOT_DIRECTORY}/appsettings.csv"
 SERVICE_ROOT_DIRECTORY="${DEPLOYMENT_ROOT_DIRECTORY}/${SERVICE_NAME}"
 SERVICE_BINARIES_DIRECTORY="${SERVICE_ROOT_DIRECTORY}/bin"
+SERVICE_STAGING_DIRECTORY="${SERVICE_ROOT_DIRECTORY}/.staging"
 SERVICE_TEMPORARY_DIRECTORY="${SERVICE_ROOT_DIRECTORY}/tmp"
 SERVICE_VERSION_FILE_LOCATION="${SERVICE_ROOT_DIRECTORY}/version"
 SERVICE_LAUNCHER_FILE_LOCATION="${SERVICE_ROOT_DIRECTORY}/start"
@@ -295,24 +297,33 @@ function is-archive {
 }
 
 function prepare-package {
+    local TARGET_DIRECTORY="${1}"
+
     echo '  > Preparing the package...'
 
     PACKAGE_FILE_PATH="${SERVICE_TEMPORARY_DIRECTORY}/${PACKAGE_FILE_NAME}"
 
-    mkdir -p "${SERVICE_BINARIES_DIRECTORY}"
+    rm -rf "${TARGET_DIRECTORY}"
+    mkdir -p "${TARGET_DIRECTORY}"
 
     if is-archive "${PACKAGE_FILE_NAME}"; then
         echo '    > Detected archive'
 
         case "${PACKAGE_FILE_NAME}" in
             *.zip)
-                unzip -qq "${PACKAGE_FILE_PATH}" -d "${SERVICE_BINARIES_DIRECTORY}"
+                if ! unzip -qq "${PACKAGE_FILE_PATH}" -d "${TARGET_DIRECTORY}"; then
+                    throw-exception 'Failed to extract the service package'
+                fi
                 ;;
             *.tar.gz|*.tgz)
-                tar -xzf "${PACKAGE_FILE_PATH}" -C "${SERVICE_BINARIES_DIRECTORY}"
+                if ! tar -xzf "${PACKAGE_FILE_PATH}" -C "${TARGET_DIRECTORY}"; then
+                    throw-exception 'Failed to extract the service package'
+                fi
                 ;;
             *.tar)
-                tar -xf "${PACKAGE_FILE_PATH}" -C "${SERVICE_BINARIES_DIRECTORY}"
+                if ! tar -xf "${PACKAGE_FILE_PATH}" -C "${TARGET_DIRECTORY}"; then
+                    throw-exception 'Failed to extract the service package'
+                fi
                 ;;
         esac
 
@@ -320,11 +331,53 @@ function prepare-package {
     else
         echo '    > Detected single binary'
 
-        mv "${PACKAGE_FILE_PATH}" "${SERVICE_BINARIES_DIRECTORY}/${PACKAGE_FILE_NAME}"
-        chmod +x "${SERVICE_BINARIES_DIRECTORY}/${PACKAGE_FILE_NAME}"
+        if ! mv "${PACKAGE_FILE_PATH}" "${TARGET_DIRECTORY}/${PACKAGE_FILE_NAME}"; then
+            throw-exception 'Failed to prepare the service package'
+        fi
+        chmod +x "${TARGET_DIRECTORY}/${PACKAGE_FILE_NAME}"
+    fi
+}
+
+function get-service-executable-file-name {
+    local BINARIES_DIRECTORY="${1}"
+
+    if ls "${BINARIES_DIRECTORY}"/*.deps.json >/dev/null 2>&1; then
+        ls "${BINARIES_DIRECTORY}"/*.deps.json | sed 's/\.deps\.json$//' | xargs -n1 basename
+    else
+        echo "${PACKAGE_FILE_NAME}"
+    fi
+}
+
+function validate-package {
+    SERVICE_EXECUTABLE_FILE_NAME=$(get-service-executable-file-name "${SERVICE_STAGING_DIRECTORY}")
+    SERVICE_EXECUTABLE_FILE_LOCATION="${SERVICE_STAGING_DIRECTORY}/${SERVICE_EXECUTABLE_FILE_NAME}"
+
+    if [[ ! -f "${SERVICE_EXECUTABLE_FILE_LOCATION}" ]]; then
+        throw-exception "The downloaded package does not contain its executable"
     fi
 
-    printf "${LATEST_VERSION}" > "${SERVICE_VERSION_FILE_LOCATION}"
+    chmod +x "${SERVICE_EXECUTABLE_FILE_LOCATION}"
+}
+
+function install-prepared-package {
+    local SERVICE_BACKUP_DIRECTORY="${SERVICE_ROOT_DIRECTORY}/.backup"
+
+    rm -rf "${SERVICE_BACKUP_DIRECTORY}"
+
+    if [[ -d "${SERVICE_BINARIES_DIRECTORY}" ]]; then
+        mv "${SERVICE_BINARIES_DIRECTORY}" "${SERVICE_BACKUP_DIRECTORY}"
+    fi
+
+    if ! mv "${SERVICE_STAGING_DIRECTORY}" "${SERVICE_BINARIES_DIRECTORY}"; then
+        rm -rf "${SERVICE_BINARIES_DIRECTORY}"
+        if [[ -d "${SERVICE_BACKUP_DIRECTORY}" ]]; then
+            mv "${SERVICE_BACKUP_DIRECTORY}" "${SERVICE_BINARIES_DIRECTORY}"
+        fi
+        throw-exception 'Failed to install the prepared service package'
+    fi
+
+    rm -rf "${SERVICE_BACKUP_DIRECTORY}"
+    printf '%s' "${LATEST_VERSION}" > "${SERVICE_VERSION_FILE_LOCATION}"
 }
 
 if [ "${NEEDS_UPDATE}" -eq "1" ]; then
@@ -334,25 +387,16 @@ if [ "${NEEDS_UPDATE}" -eq "1" ]; then
     acquire-update-lock
     trap release-update-lock EXIT
 
-    if [ "$(ls -A ${SERVICE_BINARIES_DIRECTORY})" ]; then
-        echo "  > Removing the existing version..."
-        rm -rf "${SERVICE_BINARIES_DIRECTORY}"
-        mkdir "${SERVICE_BINARIES_DIRECTORY}"
-    fi
-
     download-package
-    prepare-package
+    prepare-package "${SERVICE_STAGING_DIRECTORY}"
+    validate-package
+    install-prepared-package
 
     release-update-lock
     trap - EXIT
 fi
 
-if ls "${SERVICE_BINARIES_DIRECTORY}"/*.deps.json >/dev/null 2>&1; then
-    SERVICE_EXECUTABLE_FILE_NAME=$(ls "${SERVICE_BINARIES_DIRECTORY}"/*.deps.json | sed 's/\.deps\.json$//' | xargs -n1 basename)
-else
-    SERVICE_EXECUTABLE_FILE_NAME="${PACKAGE_FILE_NAME}"
-fi
-
+SERVICE_EXECUTABLE_FILE_NAME=$(get-service-executable-file-name "${SERVICE_BINARIES_DIRECTORY}")
 SERVICE_EXECUTABLE_FILE_LOCATION="${SERVICE_BINARIES_DIRECTORY}/${SERVICE_EXECUTABLE_FILE_NAME}"
 
 echo '> Determining the application type...'
