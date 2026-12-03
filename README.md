@@ -112,6 +112,16 @@ The Raspberry Pi deployment scripts read a small local configuration file and, f
 | `raspberry-pi/config.conf` | Host-local | Declares the deployment root directory and default GitHub credentials used for release discovery and downloads. |
 | `<DeploymentRootDirectory>/appsettings.csv` | Deployment root | Defines optional substitutions that are applied to `appsettings*.json` files after a service package is unpacked. |
 
+Each `appsettings.csv` row uses the format `application,mode,key,value`. The supported modes are:
+
+| Mode | Key format | Description |
+|------|------------|-------------|
+| `by-key` | JSON property name | Replaces values for matching property names. |
+| `by-path` | Dot-separated JSON path, such as `settings.maxRetries` | Replaces the value at the nested path, creating missing objects when necessary. |
+| `by-val` | JSON value | Replaces matching values. |
+
+For example, `ALL,by-path,settings.maxRetries,123` sets `settings.maxRetries` to the string value `123`.
+
 ### Settings
 
 The subsequent settings are recognised:
