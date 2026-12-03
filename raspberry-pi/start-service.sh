@@ -435,6 +435,15 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
             while IFS= read -r APPSETTINGS_FILE; do
                 if [[ "${APPSETTING_MOD}" == "by-key" ]]; then
                     sed 's|\"'"${APPSETTING_KEY}"'\": *\"*[^\"]*\"*|\"'"${APPSETTING_KEY}"'\": \"'"${APPSETTING_VAL}"'\",|g' -i "${APPSETTINGS_FILE}"
+                elif [[ "${APPSETTING_MOD}" == "by-path" ]]; then
+                    APPSETTINGS_FILE_TEMPORARY="${APPSETTINGS_FILE}.tmp"
+                    if ! jq --arg APPSETTING_KEY "${APPSETTING_KEY}" \
+                        --arg APPSETTING_VAL "${APPSETTING_VAL}" \
+                        'setpath($APPSETTING_KEY | split("."); $APPSETTING_VAL)' \
+                        "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
+                        throw-exception "Failed to update ${APPSETTINGS_FILE}"
+                    fi
+                    mv "${APPSETTINGS_FILE_TEMPORARY}" "${APPSETTINGS_FILE}"
                 elif [[ "${APPSETTING_MOD}" == "by-val" ]]; then
                     sed 's|"\[*'"${APPSETTING_KEY}"'\]*"|"'"${APPSETTING_VAL}"'"|g' -i "${APPSETTINGS_FILE}"
                 fi
