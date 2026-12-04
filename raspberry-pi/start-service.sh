@@ -469,22 +469,38 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
     fi
 fi
 
-if [ ! -f "${SERVICE_LAUNCHER_FILE_LOCATION}" ]; then
+LAUNCHER_REQUIRES_REGENERATION=0
+
+if [ ! -f "${SERVICE_LAUNCHER_FILE_LOCATION}" ] || \
+   ! grep -q '^exit ' "${SERVICE_LAUNCHER_FILE_LOCATION}"; then
+    LAUNCHER_REQUIRES_REGENERATION=1
+fi
+
+if [ "${LAUNCHER_REQUIRES_REGENERATION}" -eq 1 ]; then
     echo '> Building the launcher script...'
+
+    if [[ "${APP_TYPE}" = "ASP_DOTNET_CORE" ]]; then
+        PORT_NUMBER="${1}"
+        [ -n "${PORT_NUMBER}" ] && shift
+
+        if [ -z "${PORT_NUMBER}" ] && [ -f "${SERVICE_LAUNCHER_FILE_LOCATION}" ]; then
+            PORT_NUMBER=$(sed -n 's/^ASPNETCORE_URLS="http:\/\/\*:\([0-9]*\)".*$/\1/p' "${SERVICE_LAUNCHER_FILE_LOCATION}")
+        fi
+
+        [[ ${PORT_NUMBER} =~ [^0-9]+ ]] && throw-exception "The specified port number is invalid: ${PORT_NUMBER}"
+        [ -z "${PORT_NUMBER}" ] && throw-exception 'The port number cannot be empty'
+    fi
 
     echo '#!/bin/bash' > "${SERVICE_LAUNCHER_FILE_LOCATION}"
     echo "PREVIOUS_DIRECTORY_LOCATION=\"$(pwd)\"" >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     echo "cd \"${SERVICE_BINARIES_DIRECTORY}\"" >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     if [[ "${APP_TYPE}" = "ASP_DOTNET_CORE" ]]; then
-        PORT_NUMBER=${1} && shift
-
-        [[ ${PORT_NUMBER} =~ [^0-9]+ ]] && throw-exception "The specified port number is invalid: ${PORT_NUMBER}"
-        [ -z "${PORT_NUMBER}" ] && throw-exception 'The port number cannot be empty'
-
         printf "ASPNETCORE_URLS=\"http://*:${PORT_NUMBER}\" " >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     fi
     echo "\"${SERVICE_EXECUTABLE_FILE_LOCATION}\" \$@" >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
+    echo 'EXIT_CODE=$?' >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     echo "cd \"\${PREVIOUS_DIRECTORY_LOCATION}\"" >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
+    echo 'exit ${EXIT_CODE}' >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     chmod +x "${SERVICE_LAUNCHER_FILE_LOCATION}"
 fi
 
