@@ -131,6 +131,8 @@ else
     SERVICE_NAME="${GITHUB_REPOSITORY}"
 fi
 
+DEVICE_HOSTNAME=$(hostname)
+
 DEPLOYMENT_ROOT_DIRECTORY=$(get-config-value "DeploymentRootDirectory")
 DEPLOYMENT_APPSETTINGS_FILE_PATH="${DEPLOYMENT_ROOT_DIRECTORY}/appsettings.csv"
 SERVICE_ROOT_DIRECTORY="${DEPLOYMENT_ROOT_DIRECTORY}/${SERVICE_NAME}"
@@ -425,6 +427,7 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
             APPSETTING_VAL=$(echo "${APPSETTING}" | sed 's/^[^,]*,[^,]*,[^,]*,//g')
 
             APPSETTING_VAL=$(echo "${APPSETTING_VAL}" | sed 's/%SERVICE_NAME%/'${SERVICE_NAME}'/g')
+            APPSETTING_VAL=$(echo "${APPSETTING_VAL}" | sed 's/%HOSTNAME%/'${DEVICE_HOSTNAME}'/g')
 
             if [[ "${APPSETTING_APP}" != "ALL" ]] && \
                [[ "${APPSETTING_APP}" != "${SERVICE_NAME}" ]] && \
