@@ -382,20 +382,17 @@ function install-prepared-package {
     printf '%s' "${LATEST_VERSION}" > "${SERVICE_VERSION_FILE_LOCATION}"
 }
 
+echo '  > Acquiring update lock...'
+acquire-update-lock
+trap release-update-lock EXIT
+
 if [ "${NEEDS_UPDATE}" -eq "1" ]; then
     echo "> Updating the service..."
-
-    echo '  > Acquiring update lock...'
-    acquire-update-lock
-    trap release-update-lock EXIT
 
     download-package
     prepare-package "${SERVICE_STAGING_DIRECTORY}"
     validate-package
     install-prepared-package
-
-    release-update-lock
-    trap - EXIT
 fi
 
 SERVICE_EXECUTABLE_FILE_NAME=$(get-service-executable-file-name "${SERVICE_BINARIES_DIRECTORY}")
@@ -436,6 +433,10 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
             fi
 
             while IFS= read -r APPSETTINGS_FILE; do
+                if ! jq -e . "${APPSETTINGS_FILE}" >/dev/null; then
+                    throw-exception "Invalid JSON in ${APPSETTINGS_FILE}"
+                fi
+
                 if [[ "${APPSETTING_MOD}" == "by-key" ]]; then
                     APPSETTINGS_FILE_TEMPORARY="${APPSETTINGS_FILE}.tmp"
                     if ! jq --arg APPSETTING_KEY "${APPSETTING_KEY}" \
@@ -443,6 +444,9 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
                         'walk(if type == "object" and has($APPSETTING_KEY) then .[$APPSETTING_KEY] = $APPSETTING_VAL else . end)' \
                         "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
                         throw-exception "Failed to update ${APPSETTINGS_FILE}"
+                    fi
+                    if ! jq -e . "${APPSETTINGS_FILE_TEMPORARY}" >/dev/null; then
+                        throw-exception "Invalid JSON in ${APPSETTINGS_FILE_TEMPORARY}"
                     fi
                     mv "${APPSETTINGS_FILE_TEMPORARY}" "${APPSETTINGS_FILE}"
                 elif [[ "${APPSETTING_MOD}" == "by-path" || "${APPSETTING_MOD}" == "by-path-json" ]]; then
@@ -462,10 +466,22 @@ if [[ "${APP_TYPE}" == "DOTNET_CORE" || "${APP_TYPE}" == "ASP_DOTNET_CORE" ]]; t
                         "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
                         throw-exception "Failed to update ${APPSETTINGS_FILE}"
                     fi
+                    if ! jq -e . "${APPSETTINGS_FILE_TEMPORARY}" >/dev/null; then
+                        throw-exception "Invalid JSON in ${APPSETTINGS_FILE_TEMPORARY}"
+                    fi
                     mv "${APPSETTINGS_FILE_TEMPORARY}" "${APPSETTINGS_FILE}"
                 elif [[ "${APPSETTING_MOD}" == "by-val" ]]; then
-                    sed 's|"\[*'"${APPSETTING_KEY}"'\]*"|"'"${APPSETTING_VAL}"'"|g' -i "${APPSETTINGS_FILE}"
-                    sed 's/\,\,*/,/g' -i "${APPSETTINGS_FILE}"
+                    APPSETTINGS_FILE_TEMPORARY="${APPSETTINGS_FILE}.tmp"
+                    if ! sed \
+                        -e 's|"\[*'"${APPSETTING_KEY}"'\]*"|"'"${APPSETTING_VAL}"'"|g' \
+                        -e 's/\,\,*/,/g' \
+                        "${APPSETTINGS_FILE}" > "${APPSETTINGS_FILE_TEMPORARY}"; then
+                        throw-exception "Failed to update ${APPSETTINGS_FILE}"
+                    fi
+                    if ! jq -e . "${APPSETTINGS_FILE_TEMPORARY}" >/dev/null; then
+                        throw-exception "Invalid JSON in ${APPSETTINGS_FILE_TEMPORARY}"
+                    fi
+                    mv "${APPSETTINGS_FILE_TEMPORARY}" "${APPSETTINGS_FILE}"
                 fi
             done < <(find "${SERVICE_BINARIES_DIRECTORY}" -type f -name "appsettings*.json")
         done < "${DEPLOYMENT_APPSETTINGS_FILE_PATH}"
@@ -506,6 +522,9 @@ if [ "${LAUNCHER_REQUIRES_REGENERATION}" -eq 1 ]; then
     echo 'exit ${EXIT_CODE}' >> "${SERVICE_LAUNCHER_FILE_LOCATION}"
     chmod +x "${SERVICE_LAUNCHER_FILE_LOCATION}"
 fi
+
+release-update-lock
+trap - EXIT
 
 [ ! -x "${SERVICE_EXECUTABLE_FILE_LOCATION}" ]  && chmod +x "${SERVICE_EXECUTABLE_FILE_LOCATION}"
 [ ! -x "${SERVICE_LAUNCHER_FILE_LOCATION}" ]    && chmod +x "${SERVICE_LAUNCHER_FILE_LOCATION}"
