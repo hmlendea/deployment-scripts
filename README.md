@@ -134,7 +134,7 @@ The subsequent settings are recognised:
 |---------|-----|------|---------|----------|-------------|
 | — | `DeploymentRootDirectory` | `string` | `—` | Yes | Root directory under which deployed services, temporary files, and generated launchers are stored. |
 | — | `GitHubUsername` | `string` | `—` | Yes | Default GitHub owner used when `start-service.sh` is invoked with only a repository name. |
-| — | `GitHubAccessToken` | `string` | `empty` | No | Optional token used for authenticated GitHub API requests and asset downloads. |
+| — | `GitHubAccessToken` | `string` | `empty` | No | Optional token used for authenticated GitHub API requests and asset downloads. It is passed to `curl` through its configuration on standard input, never through process arguments, so it is not visible via `ps` or `systemctl status`. |
 
 ## 🧩 Compatibility
 
