@@ -90,6 +90,16 @@ function get-config-value {
     echo "${CONFIG_VALUE}"
 }
 
+function curl-with-github-authentication {
+    if [ -n "${GITHUB_ACCESS_TOKEN}" ]; then
+        local ESCAPED_GITHUB_ACCESS_TOKEN="${GITHUB_ACCESS_TOKEN//\\/\\\\}"
+        ESCAPED_GITHUB_ACCESS_TOKEN="${ESCAPED_GITHUB_ACCESS_TOKEN//\"/\\\"}"
+        printf 'header = "Authorization: token %s"\n' "${ESCAPED_GITHUB_ACCESS_TOKEN}" | curl --config - "$@"
+    else
+        curl "$@"
+    fi
+}
+
 function is-rust-binary {
     local EXECUTABLE_FILE_LOCATION="${1}"
 
@@ -221,12 +231,8 @@ if [ ! -s "${SERVICE_VERSION_FILE_LOCATION}" ] || \
 fi
 
 function getLatestReleaseVersion() {
-    local AUTH_HEADER=()
-    [ -n "${GITHUB_ACCESS_TOKEN}" ] && AUTH_HEADER=(--header "Authorization: token ${GITHUB_ACCESS_TOKEN}")
-
-    curl \
+    curl-with-github-authentication \
         --silent \
-        "${AUTH_HEADER[@]}" \
         "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/latest" | \
             grep 'tag_name' | \
             sed 's/.*: \"v\([^\"]*\).*/\1/g'
@@ -254,12 +260,8 @@ fi
 function download-package {
     echo '  > Downloading the latest version...'
 
-    local AUTH_HEADER=()
-    [ -n "${GITHUB_ACCESS_TOKEN}" ] && AUTH_HEADER=(--header "Authorization: token ${GITHUB_ACCESS_TOKEN}")
-
     mapfile -t ASSET_INFO < <(
-        curl \
-            "${AUTH_HEADER[@]}" \
+        curl-with-github-authentication \
             -s "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/tags/v${LATEST_VERSION}" | \
                 jq -r \
                     --arg EXPECTED_ZIP_ASSET "${GITHUB_REPOSITORY}_${LATEST_VERSION}_${PLATFORM}.zip" \
@@ -300,14 +302,13 @@ function download-package {
     fi
 
     if [ -n "${GITHUB_ACCESS_TOKEN}" ]; then
-        DOWNLOAD_URL="https://${GITHUB_ACCESS_TOKEN}:@api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}"
-
-        wget \
-            --quiet \
-            --auth-no-challenge \
+        curl-with-github-authentication \
+            --silent \
+            --fail \
+            --location \
             --header='Accept:application/octet-stream' \
-            "https://${GITHUB_ACCESS_TOKEN}:@api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" \
-            --output-document "${PACKAGE_FILE_PATH}" 2>/dev/null
+            "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" \
+            --output "${PACKAGE_FILE_PATH}" 2>/dev/null
     else
         wget \
             --quiet \
