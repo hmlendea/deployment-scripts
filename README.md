@@ -34,6 +34,7 @@ Deployment-oriented shell scripts for Linux environments. The repository include
 - Retrieve the latest GitHub release for a service, validate that the downloaded package is complete and usable, and only then replace the installed version as a single atomic swap.
 - Generate and register `systemd` unit files for deployed services on Raspberry Pi or other Linux hosts.
 - Apply post-deployment `appsettings*.json` substitutions for .NET and ASP.NET Core applications.
+- Detect Rust binaries in downloaded artefacts, including executables nested under Cargo `target/<triple>/release/` paths, and launch them with forwarded arguments.
 - Validate the syntax of every shell script through GitHub Actions.
 
 ## 🎯 Use Cases
@@ -56,6 +57,9 @@ bash ./start-service.sh owner/repository
 
 # Register the deployed service with systemd
 sudo bash ./install-service.sh repository
+
+# Install or update the latest Rust release of a GitHub-hosted service (for example, tunnelkeeper)
+bash ./start-service.sh hmlendea/tunnelkeeper
 ```
 
 The .NET 10 release script executes two runtime publishes concurrently by default. `PUBLISH_CONCURRENCY` accepts any positive integer, although values greater than the available processor and memory capacity can reduce performance.
@@ -79,7 +83,7 @@ sudo bash ./install-service.sh web-service 8080
 
 ## ⚠️ Known Limitations
 
-- The deployment workflow expects GitHub releases tagged as `v<version>` and Linux assets whose names either match `<repository>_<version>_<platform>.zip` or contain Linux and architecture markers.
+- The deployment workflow expects GitHub releases tagged as `v<version>` and Linux assets whose names either match `<repository>_<version>_<platform>.zip`, `<repository>_<version>_<platform>.tar.gz`, or `<repository>_<version>_<platform>.tgz`, contain Linux and architecture markers, or contain a Rust target triple such as `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, or `armv7-unknown-linux-gnueabihf`.
 - The .NET release scripts assume the current repository contains a `.sln`, `.slnx`, or `.csproj` layout that can be resolved automatically.
 
 ## 🖥️ System Requirements
@@ -138,6 +142,7 @@ The subsequent settings are recognised:
 |-----------|--------------------|-------|
 | .NET release packaging scripts | 2.2, 3.1, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0 | Each script targets a specific packaging workflow and publishes for multiple runtime identifiers. |
 | Deployment host architectures | `x86_64`, `aarch64`, `arm` | `start-service.sh` selects `linux-x64`, `linux-arm64`, or `linux-arm` assets based on the detected CPU architecture. |
+| Rust release artefacts | Cargo binary releases | `start-service.sh` extracts `.zip`, `.tar.gz`, `.tgz`, and `.tar` archives (for example, `tunnelkeeper_<version>_linux-arm64.tar.gz`), locates the executable at the package root or under `target/<triple>/release/`, and classifies binaries embedding `/rustc/` compiler paths as `RUST`. |
 
 ## 🗂️ Project Structure
 

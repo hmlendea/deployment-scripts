@@ -11,7 +11,7 @@ SCRIPT_DIRECTORY_PATH="$( cd -P "$( dirname "$SOURCE" )" >/dev/null 2>&1 && pwd 
 DEPLOYMENT_CONFIGURATION_FILE_PATH="${SCRIPT_DIRECTORY_PATH}/config.conf"
 
 function throw-exception {
-    echo "[ERROR] $@"
+    echo "[ERROR] $@" >&2
     exit -1
 }
 
@@ -90,17 +90,35 @@ function get-config-value {
     echo "${CONFIG_VALUE}"
 }
 
+function is-rust-binary {
+    local EXECUTABLE_FILE_LOCATION="${1}"
+
+    if [ ! -f "${EXECUTABLE_FILE_LOCATION}" ]; then
+        return 1
+    fi
+
+    # Rust binaries embed compiler source paths such as /rustc/<hash>/library/... .
+    if grep -a -q -m 1 '/rustc/' "${EXECUTABLE_FILE_LOCATION}" 2>/dev/null; then
+        return 0
+    fi
+
+    return 1
+}
+
 CPU_ARCHITECTURE=$(lscpu | grep "Architecture" | awk -F: '{print $2}' | sed 's/\s//g')
 
 if [[ "${CPU_ARCHITECTURE}" == "x86_64" ]]; then
     PLATFORM='linux-x64'
-    ARCH_PATTERN='x86_64|amd64'
+    ARCH_PATTERN='x86_64|amd64|x64'
+    RUST_ARCH_TRIPLE_PATTERN='x86_64-unknown-linux'
 elif [[ "${CPU_ARCHITECTURE}" == "aarch64" ]]; then
     PLATFORM='linux-arm64'
     ARCH_PATTERN='aarch64|arm64'
+    RUST_ARCH_TRIPLE_PATTERN='aarch64-unknown-linux'
 else
     PLATFORM='linux-arm'
-    ARCH_PATTERN='arm'
+    ARCH_PATTERN='arm(?!64)'
+    RUST_ARCH_TRIPLE_PATTERN='armv7-unknown-linux|arm-unknown-linux'
 fi
 
 GITHUB_USERNAME=$(get-config-value "GitHubUsername")
@@ -243,14 +261,27 @@ function download-package {
         curl \
             "${AUTH_HEADER[@]}" \
             -s "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/tags/v${LATEST_VERSION}" | \
-                jq -r '
+                jq -r \
+                    --arg EXPECTED_ZIP_ASSET "${GITHUB_REPOSITORY}_${LATEST_VERSION}_${PLATFORM}.zip" \
+                    --arg EXPECTED_TARGZ_ASSET "${GITHUB_REPOSITORY}_${LATEST_VERSION}_${PLATFORM}.tar.gz" \
+                    --arg EXPECTED_TGZ_ASSET "${GITHUB_REPOSITORY}_${LATEST_VERSION}_${PLATFORM}.tgz" \
+                    --arg ARCH_PATTERN "${ARCH_PATTERN}" \
+                    --arg RUST_ARCH_TRIPLE_PATTERN "${RUST_ARCH_TRIPLE_PATTERN}" '
                     .assets
                     | (
-                        map(select(.name == "'"${GITHUB_REPOSITORY}_${LATEST_VERSION}_${PLATFORM}.zip"'"))[0]
+                        map(select(
+                            .name == $EXPECTED_ZIP_ASSET or
+                            .name == $EXPECTED_TARGZ_ASSET or
+                            .name == $EXPECTED_TGZ_ASSET
+                        ))[0]
                         //
                         map(select(
-                            (.name | test("linux")) and
-                            (.name | test("'"${ARCH_PATTERN}"'"))
+                            (.name | test("linux"; "i")) and
+                            (.name | test($ARCH_PATTERN; "i"))
+                        ))[0]
+                        //
+                        map(select(
+                            .name | test($RUST_ARCH_TRIPLE_PATTERN; "i")
                         ))[0]
                     )
                     | "\(.id)\n\(.name)\n\(.browser_download_url)"
@@ -345,17 +376,78 @@ function prepare-package {
 
 function get-service-executable-file-name {
     local BINARIES_DIRECTORY="${1}"
+    local EXECUTABLE_FILE_NAME=''
 
     if ls "${BINARIES_DIRECTORY}"/*.deps.json >/dev/null 2>&1; then
-        ls "${BINARIES_DIRECTORY}"/*.deps.json | sed 's/\.deps\.json$//' | xargs -n1 basename
-    else
-        echo "${PACKAGE_FILE_NAME}"
+        EXECUTABLE_FILE_NAME=$(ls "${BINARIES_DIRECTORY}"/*.deps.json | sed 's/\.deps\.json$//' | xargs -n1 basename)
+        echo "${EXECUTABLE_FILE_NAME}"
+        return 0
     fi
+
+    # Cargo archives may nest the binary under target/<triple>/release/.
+    if [ -d "${BINARIES_DIRECTORY}/target" ]; then
+        EXECUTABLE_FILE_NAME=$(
+            find "${BINARIES_DIRECTORY}/target" -type f -perm -u+x -name "${GITHUB_REPOSITORY}" | head -n 1 | xargs -n1 basename 2>/dev/null
+        )
+        if [ -z "${EXECUTABLE_FILE_NAME}" ]; then
+            EXECUTABLE_FILE_NAME=$(
+                find "${BINARIES_DIRECTORY}/target" -type f -path '*/release/*' -perm -u+x | head -n 1 | xargs -n1 basename 2>/dev/null
+            )
+        fi
+        if [ -n "${EXECUTABLE_FILE_NAME}" ]; then
+            echo "${EXECUTABLE_FILE_NAME}"
+            return 0
+        fi
+    fi
+
+    EXECUTABLE_FILE_NAME=$(
+        find "${BINARIES_DIRECTORY}" -type f -name "${GITHUB_REPOSITORY}" | head -n 1 | xargs -n1 basename 2>/dev/null
+    )
+    if [ -n "${EXECUTABLE_FILE_NAME}" ]; then
+        echo "${EXECUTABLE_FILE_NAME}"
+        return 0
+    fi
+
+    if [ -n "${PACKAGE_FILE_NAME}" ] && ! is-archive "${PACKAGE_FILE_NAME}"; then
+        echo "${PACKAGE_FILE_NAME}"
+        return 0
+    fi
+
+    EXECUTABLE_FILE_NAME=$(
+        find "${BINARIES_DIRECTORY}" -type f -perm -u+x | head -n 1 | xargs -n1 basename 2>/dev/null
+    )
+    if [ -n "${EXECUTABLE_FILE_NAME}" ]; then
+        echo "${EXECUTABLE_FILE_NAME}"
+        return 0
+    fi
+
+    echo "${PACKAGE_FILE_NAME}"
+    return 0
+}
+
+function get-service-executable-file-path {
+    local BINARIES_DIRECTORY="${1}"
+    local EXECUTABLE_FILE_NAME="${2}"
+    local LOCATED_FILE=''
+
+    if [ -f "${BINARIES_DIRECTORY}/${EXECUTABLE_FILE_NAME}" ]; then
+        echo "${BINARIES_DIRECTORY}/${EXECUTABLE_FILE_NAME}"
+        return 0
+    fi
+
+    LOCATED_FILE=$(find "${BINARIES_DIRECTORY}" -type f -name "${EXECUTABLE_FILE_NAME}" | head -n 1)
+    if [ -n "${LOCATED_FILE}" ]; then
+        echo "${LOCATED_FILE}"
+        return 0
+    fi
+
+    echo "${BINARIES_DIRECTORY}/${EXECUTABLE_FILE_NAME}"
+    return 0
 }
 
 function validate-package {
     SERVICE_EXECUTABLE_FILE_NAME=$(get-service-executable-file-name "${SERVICE_STAGING_DIRECTORY}")
-    SERVICE_EXECUTABLE_FILE_LOCATION="${SERVICE_STAGING_DIRECTORY}/${SERVICE_EXECUTABLE_FILE_NAME}"
+    SERVICE_EXECUTABLE_FILE_LOCATION=$(get-service-executable-file-path "${SERVICE_STAGING_DIRECTORY}" "${SERVICE_EXECUTABLE_FILE_NAME}")
 
     if [[ ! -f "${SERVICE_EXECUTABLE_FILE_LOCATION}" ]]; then
         throw-exception "The downloaded package does not contain its executable"
@@ -399,7 +491,7 @@ if [ "${NEEDS_UPDATE}" -eq "1" ]; then
 fi
 
 SERVICE_EXECUTABLE_FILE_NAME=$(get-service-executable-file-name "${SERVICE_BINARIES_DIRECTORY}")
-SERVICE_EXECUTABLE_FILE_LOCATION="${SERVICE_BINARIES_DIRECTORY}/${SERVICE_EXECUTABLE_FILE_NAME}"
+SERVICE_EXECUTABLE_FILE_LOCATION=$(get-service-executable-file-path "${SERVICE_BINARIES_DIRECTORY}" "${SERVICE_EXECUTABLE_FILE_NAME}")
 
 echo '> Determining the application type...'
 DOTNET_DEPS_FILE_LOCATION="${SERVICE_BINARIES_DIRECTORY}/${SERVICE_EXECUTABLE_FILE_NAME}.deps.json"
@@ -410,6 +502,8 @@ if [ -f "${DOTNET_DEPS_FILE_LOCATION}" ]; then
     if [ $(grep -c "Microsoft\.AspNetCore\.App" "${DOTNET_DEPS_FILE_LOCATION}") -ge 1 ]; then
         APP_TYPE='ASP_DOTNET_CORE'
     fi
+elif is-rust-binary "${SERVICE_EXECUTABLE_FILE_LOCATION}"; then
+    APP_TYPE='RUST'
 fi
 
 echo "  > Application type: ${APP_TYPE}"
