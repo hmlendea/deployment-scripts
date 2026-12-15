@@ -286,13 +286,14 @@ function download-package {
                             .name | test($RUST_ARCH_TRIPLE_PATTERN; "i")
                         ))[0]
                     )
-                    | "\(.id)\n\(.name)\n\(.browser_download_url)"
+                    | "\(.id)\n\(.name)\n\(.browser_download_url)\n\(.size)"
                 '
     )
 
     local ASSET_ID="${ASSET_INFO[0]}"
     local ASSET_NAME="${ASSET_INFO[1]}"
     local ASSET_URL="${ASSET_INFO[2]}"
+    local ASSET_SIZE="${ASSET_INFO[3]}"
 
     PACKAGE_FILE_NAME="${ASSET_NAME}"
     PACKAGE_FILE_PATH="${SERVICE_TEMPORARY_DIRECTORY}/${PACKAGE_FILE_NAME}"
@@ -301,24 +302,38 @@ function download-package {
         throw-exception "Failed to retrieve the GitHub Asset ID for ${PACKAGE_FILE_NAME}"
     fi
 
+    local DOWNLOAD_EXIT_CODE=0
+    local DOWNLOAD_ERROR_LOG="${SERVICE_TEMPORARY_DIRECTORY}/download-error.log"
+
     if [ -n "${GITHUB_ACCESS_TOKEN}" ]; then
         curl-with-github-authentication \
-            --silent \
+            --show-error \
             --fail \
             --location \
-            --header='Accept:application/octet-stream' \
+            -H 'Accept:application/octet-stream' \
             "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" \
-            --output "${PACKAGE_FILE_PATH}" 2>/dev/null
+            --output "${PACKAGE_FILE_PATH}" 2>"${DOWNLOAD_ERROR_LOG}" || DOWNLOAD_EXIT_CODE=$?
     else
+        echo '  > No GitHub access token is configured; private repositories cannot be downloaded anonymously' >&2
         wget \
-            --quiet \
             "${ASSET_URL}" \
-            --output-document "${PACKAGE_FILE_PATH}" 2>/dev/null
+            --output-document "${PACKAGE_FILE_PATH}" 2>"${DOWNLOAD_ERROR_LOG}" || DOWNLOAD_EXIT_CODE=$?
     fi
 
-    if [ ! -f "${PACKAGE_FILE_PATH}" ] \
-    || [ $(du "${PACKAGE_FILE_PATH}" | awk '{print $1}') -eq 4 ]; then
-        throw-exception 'Failed to download the service package!'
+    if [ "${DOWNLOAD_EXIT_CODE}" -ne "0" ]; then
+        cat "${DOWNLOAD_ERROR_LOG}" >&2
+        throw-exception "The download of ${PACKAGE_FILE_NAME} was unsuccessful (exit code ${DOWNLOAD_EXIT_CODE}). Verify GitHubAccessToken in ${DEPLOYMENT_CONFIGURATION_FILE_PATH} when the repository is private."
+    fi
+
+    local DOWNLOADED_SIZE=0
+    [ -f "${PACKAGE_FILE_PATH}" ] && DOWNLOADED_SIZE=$(stat -c%s "${PACKAGE_FILE_PATH}")
+
+    if [ "${DOWNLOADED_SIZE}" -le "0" ]; then
+        throw-exception "The download of ${PACKAGE_FILE_NAME} produced a vacant file at ${PACKAGE_FILE_PATH}"
+    fi
+
+    if [[ "${ASSET_SIZE}" =~ ^[0-9]+$ ]] && [ "${DOWNLOADED_SIZE}" -ne "${ASSET_SIZE}" ]; then
+        throw-exception "The download of ${PACKAGE_FILE_NAME} is incomplete: received ${DOWNLOADED_SIZE} bytes, expected ${ASSET_SIZE} bytes"
     fi
 }
 
