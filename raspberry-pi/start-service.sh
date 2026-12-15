@@ -310,7 +310,7 @@ function download-package {
             --show-error \
             --fail \
             --location \
-            --header='Accept:application/octet-stream' \
+            -H 'Accept:application/octet-stream' \
             "https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" \
             --output "${PACKAGE_FILE_PATH}" 2>"${DOWNLOAD_ERROR_LOG}" || DOWNLOAD_EXIT_CODE=$?
     else
